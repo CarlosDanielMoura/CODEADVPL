@@ -1,0 +1,19 @@
+# Ignorar configurações do VS Code
+.vscode/
+
+# Arquivos de build/compilação ADVPL
+*.log
+*.map
+*.tres
+*.tres2
+
+# Cache ou temporários
+*.bak
+*.tmp
+*.temp
+
+# Diretórios comuns que não precisam ser versionados
+build/
+dist/
+out/
+temp/
