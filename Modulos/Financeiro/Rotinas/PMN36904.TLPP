@@ -1,0 +1,158 @@
+
+#Include 'FWMVCDef.ch'
+#include "protheus.ch"
+/*/{Protheus.doc} PMN36904
+Funções Genericas para o GAP 369 - FDIC
+@type function
+@version  1.0   
+@author CRM Consultoria
+@since 09/04/2025
+
+/*/
+//Rotina auxiliar para validar o campo de descrição do banco
+User Function PMN3694A(cBco, cAgencia, cNumCon)
+
+	Local cRetorno      := ""
+	Default cAgencia    := ""
+	Default cNumCon     := ""
+
+	If !Empty(cBco)
+		cRetorno := Alltrim(POSICIONE('SA6',1,xFilial('SA6')+cBco+cAgencia+cNumCon,'A6_NOME'))
+	EndIf
+
+Return cRetorno
+//Rotina auxiliar para validar o campo de descrição do cliente
+User Function PMN3694B(cCodCli, cLojCli)
+
+	Local cRetorno      := ""
+	Default cLojCli     := ""
+
+	If !Empty(cCodCli)
+		cRetorno := Alltrim(POSICIONE('SA1',1,xFilial('SA1')+PadR(cCodCli,TamSx3("A1_COD")[1])+cLojCli,'A1_NREDUZ'))
+	EndIf
+
+Return cRetorno
+/* 
+	função que valida se codigo do FIDC(Z36_FIDC) ja existe na tabela Z36
+*/
+User function PMN36904C()
+	Local lRet      := .T.
+
+	If INCLUI
+		
+		dbselectarea("Z36")
+		Z36->(dbSetOrder(1))
+		If Z36->(dbSeek(FwXFilial("Z36") +M->Z36_FIDC))
+			Help(NIL ,NIL, 'Help',NIL, 'O FIDC numero '+M->Z36_FIDC+' já existe', 1, 0 , NIL, NIL, NIL, NIL, NIL, {"Realizar a alteração / exclusão do FIDC para incluir novamente."} )
+			lret := .F.
+		EndIf
+
+		If FunName()=="PMN36901" .AND. M->Z36_FIDC <> Z00->Z00_CODIGO
+			Help(NIL ,NIL, 'Help',NIL, 'O FIDC '+Z00->Z00_CODIGO+' não deve ser alterado', 1, 0 , NIL, NIL, NIL, NIL, NIL, {"Quando inclusão dos clientes pelo cadastro do FIDC o campo FIDC é criado automaticamente."} )
+			lret := .F.
+
+		EndIf
+
+	EndIf
+
+return lRet
+/* 
+	função que carrega os dados de classificação e percentual da parceria do banco(Z03) para o cliente
+*/
+User function PMN3694D(cOpc)
+	Local xRet      := ""
+	Local cQuery	:= "" as character
+	Local cAlias	:= ""  as character
+	Local cCampo	:= ""  as character
+	Local cBco		:= ""  as character
+	Default cOpc 	:= ""
+
+	If INCLUI .OR. ALTERA
+
+		Iif (cOpc=="1",cCampo:="Z04_CLASSI",cCampo:="Z04_PERCEN")
+		Iif (M->Z05_BANCO==Nil,cBco:= Z05->Z05_BANCO,cBco:= M->Z05_BANCO)
+
+		cQuery := " SELECT "+cCampo+" "										+ CRLF
+		cQuery += " FROM  " + RetSqlTab("Z03")                           	+ CRLF
+		cQuery += " JOIN  " + RetSqlTab("Z04")								+ CRLF
+		cQuery += " ON Z04_FILIAL = Z03_FILIAL AND Z04_CODIGO = Z03_CODIGO "+ CRLF
+		cQuery += " AND   " + RetSqlDel("Z04")                            	+ CRLF
+		cQuery += " WHERE " + RetSqlFil("Z03")                           	+ CRLF
+		cQuery += " AND   " + RetSqlDel("Z03")                            	+ CRLF
+		cQuery += " AND Z03_BANCO = '"+cBco+"' " 							+ CRLF
+
+		cQuery := ChangeQuery(cQuery)
+
+		cAlias   := MpSysOpenQuery(cQuery)
+
+		dbSelectArea(cAlias)
+
+		If ( (cAlias)->(!EOF()) )
+			xRet :=  (cAlias)->&cCampo
+		EndIf
+
+	EndIf
+
+return xRet
+/* 
+	gatilho que carrega os campos Z06_CLASSI e Z06_RATE a partir do banco selecionado.
+*/
+User function PMN3694E()
+
+	Local oGrid, oViewAtivo, nTotLin, nLine, nTotFDGM, oModel
+	Local cQuery	:= "" as character
+	Local cAlias	:= ""  as character
+	Local cClassi	:= ""  as character
+	Local nPerc		:= 0  as numeric
+	Local cBco		:= ""  as character
+
+	If INCLUI .OR. ALTERA
+
+		cBco := fwfldget("Z05_BANCO")
+
+		cQuery := " SELECT  Z04_CLASSI, Z04_PERCEN"							+ CRLF
+		cQuery += " FROM  " + RetSqlTab("Z03")                           	+ CRLF
+		cQuery += " JOIN  " + RetSqlTab("Z04")								+ CRLF
+		cQuery += " ON Z04_FILIAL = Z03_FILIAL AND Z04_CODIGO = Z03_CODIGO "+ CRLF
+		cQuery += " AND   " + RetSqlDel("Z04")                            	+ CRLF
+		cQuery += " WHERE " + RetSqlFil("Z03")                           	+ CRLF
+		cQuery += " AND   " + RetSqlDel("Z03")                            	+ CRLF
+		cQuery += " AND Z03_BANCO = '"+cBco+"' " 							+ CRLF
+
+		cQuery := ChangeQuery(cQuery)
+
+		cAlias   := MpSysOpenQuery(cQuery)
+
+		dbSelectArea(cAlias)
+
+		If ( (cAlias)->(!EOF()) )
+			cClassi :=  (cAlias)->Z04_CLASSI
+			nPerc 	:=  (cAlias)->Z04_PERCEN
+		EndIf
+
+		(cAlias)->(dbCloseArea())
+
+		oModel := FWModelActive()
+		nTotFDGM := 0
+		oGrid := oModel:GetModel("Z06DETAIL")
+		nTotLin := oGrid:Length( .F. )
+		oViewAtivo := FWViewActive()
+		For nLine := 1 To nTotLin
+			oGrid:SetLine( nLine )
+			If ! oGrid:IsDeleted( nLine )
+
+				FwFldPut( 'Z06_CLASSI'	, cClassi )
+				FwFldPut( 'Z06_RATE'	, cValToChar(nPerc)   )
+
+			EndIf
+
+		Next
+
+		oGrid:SetLine( 1 )
+		oViewAtivo:Refresh()
+
+	EndIf
+
+Return
+
+

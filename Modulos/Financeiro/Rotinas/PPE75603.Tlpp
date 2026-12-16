@@ -1,0 +1,59 @@
+/*/{Protheus.doc} PPE75603
+Fonte executado ao chamar o ponto de entrada FA110SE5
+@type user function
+@author Carlos Daniel
+@since 13/05/2026
+@version 1.0.1
+@history 14/12/2026, Dhalton Marcelino (dm809144), HD731093 - Removida a gravacao do parametro HP_MOTBAIX via PutMV (o cancelamento localiza o movimento pela SE5).
+@see https://tdn.totvs.com/pages/releaseview.action?pageId=6071172
+/*/
+User Function PPE75603()
+	Private cNum            := AllTrim(SE1->E1_NUM)
+	Private cFilialEmp      := AllTrim(SE1->E1_FILIAL)
+	Private cCliente        := AllTrim(SE1->E1_CLIENTE)
+	Private cLoja           := AllTrim(SE1->E1_LOJA)
+	Private cBanco          := Iif(val(SE1->E1_CLIENTE) >=50000, "SUZ", "MIT")
+	Private cNaturez        := AllTrim(SE1->E1_NATUREZ)
+	Private cPrefixo        := AllTrim(SE1->E1_PREFIXO)
+	Private cTipo           := AllTrim(SE1->E1_TIPO)
+	Private cHistori        := "Pagamento NF HPE " + cNum
+	Private cItemCta        := AllTrim(SE1->E1_ITEMCTA)
+	Private cClasseVlr      := AllTrim(SE1->E1_CLVL)
+	Private cCentroCusto    := AllTrim(SE1->E1_CCUSTO)
+	Private nValor          := NVALREC
+	Private dBaixa          := DBAIXA
+	Private lMsErroAuto     := .F.
+	Private lMsHelpAuto     := .T.
+	Private lAutoErrNoFile  := .T.
+
+	aFINA100 := {{"E5_FILIAL"       , cFilialEmp   		          ,Nil},;
+		{"E5_DATA"                    , DBAIXA                    ,Nil},;
+		{"E5_TIPO"                    , cTipo                     ,Nil},;
+		{"E5_NUMERO"                  , cNum                     	,Nil},;
+		{"E5_MOEDA"                   , "M1"                      ,Nil},;
+		{"E5_VALOR"                   , nValor                    ,Nil},;
+		{"E5_NATUREZ"                 , cNaturez                  ,Nil},;
+		{"E5_BANCO"                   , cBanco                    ,Nil},;
+		{"E5_AGENCIA"                 , cCliente                  ,Nil},;
+		{"E5_CONTA"                   , cCliente                  ,Nil},;
+		{"E5_VENCTO"                  , DBAIXA                    ,Nil},;
+		{"E5_HISTOR"                  , cHistori                  ,Nil},;
+		{"E5_DOCUMEN"                 , cPrefixo + cNum 					,Nil},;
+		{"E5_MOTBX"                 	, "DEB" 										,Nil},;
+		{"E5_CCUSTO"                  , cCentroCusto   		        ,Nil},;
+		{"E5_CLVLDB" 	                , cClasseVlr    	          ,Nil},;
+		{"E5_ITEMD"                   , cItemCta                  ,Nil},;
+		{"E5_TIPOLAN"                 , "D"     	                ,Nil}}
+
+	MSExecAuto({|x,y,z| FinA100(x,y,z)},0,aFINA100,3)
+	Begin Transaction
+		If lMsErroAuto
+			MostraErro()
+			lRet := .F.
+			DisarmTransaction()
+		Else
+			lRet := .T.
+		EndIf
+	End Transaction
+
+Return

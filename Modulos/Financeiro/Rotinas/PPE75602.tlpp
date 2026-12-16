@@ -1,0 +1,80 @@
+
+#include "totvs.ch"
+#include "protheus.ch"
+#include "topconn.ch"
+/*/{Protheus.doc} PPE75602
+Fonte executado ao chamar o ponto de entrada F070CCAN
+@type user function
+@author Carlos Daniel
+@since 18/12/2025
+@version 1.0.1
+@history 14/12/2026, Dhalton Marcelino (dm809144), HD731093 - Executado em todo cancelamento (sem HP_MOTBAIX): query restrita ao titulo (E5_DOCUMEN = prefixo + numero, E5_TIPO, E5_TIPODOC DH) e FINA100 dentro da transacao.
+@see https://tdn.totvs.com/pages/releaseview.action?pageId=6071588
+/*/
+User Function PPE75602()
+	Local uRet              := .T.
+	Local cQuery            := ""
+	Local aFINA100          := {}
+	Private cBanco          := Iif(val(SE1->E1_CLIENTE) >=50000, "SUZ", "MIT")
+	Private cCliente        := AllTrim(SE1->E1_CLIENTE)
+	Private cNum            := AllTrim(SE1->E1_NUM)
+	Private cMotBx          := "DEB"
+	Private cMoeda          := "M1"
+	Private cRecPag         := "P"
+	Private lMsErroAuto     := .F.
+	Private lMsHelpAuto     := .T.
+	Private lAutoErrNoFile  := .T.
+
+	cQuery := " SELECT * "                                        + CRLF
+	cQuery += " FROM " + RetSqlName("SE5") + " SE5 "              + CRLF
+	cQuery += " WHERE SE5.D_E_L_E_T_ = ' ' "                       + CRLF
+	cQuery += "   AND SE5.E5_BANCO   = '" + cBanco      + "' "    + CRLF
+	cQuery += "   AND SE5.E5_AGENCIA = '" + cCliente    + "' "    + CRLF
+	cQuery += "   AND SE5.E5_CONTA   = '" + cCliente    + "' "    + CRLF
+	cQuery += "   AND SE5.E5_NUMERO  = '" + cNum        + "' "    + CRLF
+	cQuery += "   AND SE5.E5_DOCUMEN = '" + AllTrim(SE1->E1_PREFIXO) + cNum + "' " + CRLF
+	cQuery += "   AND SE5.E5_TIPO    = '" + SE1->E1_TIPO + "' "   + CRLF
+	cQuery += "   AND SE5.E5_TIPODOC = 'DH' "                      + CRLF
+	cQuery += "   AND SE5.E5_MOTBX   = '" + cMotBx      + "' "    + CRLF
+	cQuery += "   AND SE5.E5_FILIAL  = '" + xFilial("SE5") + "' " + CRLF
+	cQuery += "   AND SE5.E5_MOEDA   = '" + cMoeda      + "' "    + CRLF
+	cQuery += "   AND SE5.E5_RECPAG  = '" + cRecPag     + "' "    + CRLF
+	cQuery += "   AND SE5.E5_SITUACA = ' ' "                      + CRLF
+	cQuery += " ORDER BY SE5.R_E_C_N_O_ DESC "                   + CRLF
+	TCquery cQuery New Alias "QRYSE5"
+
+	// Adicionar validação se a query retornou registros
+	If !QRYSE5->(EOF())
+		DBSelectArea("SE5")
+		SE5->(DbGoTo(QRYSE5->R_E_C_N_O_))
+
+		If SE5->(Recno()) == QRYSE5->R_E_C_N_O_
+			aFINA100 := {{"E5_DATA"    ,QRYSE5->E5_DATA    ,Nil},;
+				{"E5_MOEDA"   ,QRYSE5->E5_MOEDA   ,Nil},;
+				{"E5_VALOR"   ,QRYSE5->E5_VALOR   ,Nil},;
+				{"E5_NATUREZ" ,QRYSE5->E5_NATUREZ ,Nil},;
+				{"E5_BANCO"   ,QRYSE5->E5_BANCO   ,Nil},;
+				{"E5_AGENCIA" ,QRYSE5->E5_AGENCIA ,Nil},;
+				{"E5_CONTA"   ,QRYSE5->E5_CONTA   ,Nil},;
+				{"E5_HISTOR"  ,QRYSE5->E5_HISTOR  ,Nil},;
+				{"E5_TIPOLAN" ,QRYSE5->E5_TIPOLAN ,Nil}}
+
+			Begin Transaction
+
+				MSExecAuto({|x,y,z| FinA100(x,y,z)},0,aFINA100,6)
+
+				If lMsErroAuto
+					MostraErro()
+					uRet := .F.
+					DisarmTransaction()
+				Else
+					uRet := .T.
+				EndIf
+			End Transaction
+		EndIf
+	Else
+		uRet := .T.
+	EndIf
+
+	QRYSE5->(DBCloseArea())
+Return uRet

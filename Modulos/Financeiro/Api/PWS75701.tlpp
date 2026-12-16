@@ -1,0 +1,592 @@
+#include "tlpp-core.th"
+#include "tlpp-rest.th"
+#include "topconn.ch"
+
+@Post(endpoint="PWS75701/TITULO/INCLUIR", description="Inclui um novo título no módulo financeiro")
+User Function PWS75701()
+	Local jBody := ''
+	Local aErros := {}
+	Local i := 0
+	Local aAuto := {}
+	Local aErroExec := {}
+	Local cErro := ''
+	Local cAutoAmb := 'FIN'
+	Local cFilialTit := ''
+	Local cEmpTit := ''
+	Local oJsonResp
+	Local oError
+	Private lMsErroAuto := .F.
+	Private lMsHelpAuto := .T.
+	Private lAutoErrNoFile := .T.
+
+	jBody := JsonObject():new()
+	jBody:fromJson(oRest:GetBodyRequest())
+
+	If (jBody <> Nil)
+		If jBody["APROV"] == 'A'
+			If Len(aErros) > 0
+				// Monta mensagem de erro usando JsonObject
+				oJsonResp := JsonObject():New()
+				oJsonResp["errors"] := {}
+
+				For i := 1 To Len(aErros)
+					oError := JsonObject():New()
+					oError["field"] := aErros[i][1]
+					oError["message"] := aErros[i][2]
+					aAdd(oJsonResp["errors"], oError)
+				Next
+
+				oRest:setStatusCode(422)
+				oRest:SetResponse(oJsonResp:toJson())
+			Else
+				// ========================================
+				// PROCESSAR INCLUSÃO DO TÍTULO
+				// ========================================
+				cFilialTit := jBody['E2_FILIAL']
+				cEmpTit := jBody['E2_EMPRESA']
+
+				If Select("SX2") <= 0
+					RPCSetEnv(cEmpTit, cFilialTit, cAutoAmb)
+				EndIf
+
+				// Monta array para execução automática
+				aAdd(aAuto, {"E2_FILIAL"  , FWxFilial("SE2")                     , Nil})
+				aAdd(aAuto, {"E2_NUM"     , jBody['E2_NUM']                      , Nil})
+				aAdd(aAuto, {"E2_PREFIXO" , jBody['E2_PREFIXO']                  , Nil})
+				aAdd(aAuto, {"E2_PARCELA" , jBody['E2_PARCELA']                  , Nil})
+				aAdd(aAuto, {"E2_TIPO"    , jBody['E2_TIPO']                     , Nil})
+				aAdd(aAuto, {"E2_NATUREZ" , jBody['E2_NATUREZ']                  , Nil})
+				aAdd(aAuto, {"E2_FORNECE" , jBody['E2_FORNECE']                  , Nil})
+				aAdd(aAuto, {"E2_LOJA"    , jBody['E2_LOJA']                     , Nil})
+				aAdd(aAuto, {"E2_EMISSAO" , CToD(jBody['E2_EMISSAO'])            , Nil})
+				aAdd(aAuto, {"E2_VENCTO"  , CToD(jBody['E2_VENCTO'])             , Nil})
+				aAdd(aAuto, {"E2_VENCREA" , CToD(jBody['E2_VENCREA'])            , Nil})
+				aAdd(aAuto, {"E2_VALOR"   , Val(cValToChar(jBody['E2_VALOR']))   , Nil})
+				aAdd(aAuto, {"E2_VLCRUZ"  , Val(cValToChar(jBody['E2_VLCRUZ']))  , Nil})
+				aAdd(aAuto, {"E2_MOEDA"   , Val(jBody['E2_MOEDA'])               , Nil})
+				aAdd(aAuto, {"E2_HIST"    , jBody['E2_HIST']                     , Nil})
+				aAdd(aAuto, {"E2_ITEMCTA" , jBody['E2_ITEMCTA']                  , Nil})
+				aAdd(aAuto, {"E2_CLVL"    , jBody['E2_CLVL']                     , Nil})
+
+				// Adiciona campos opcionais se existirem
+				If !Empty(jBody['E2_XDETALH'])
+					aAdd(aAuto, {"E2_XDETALH" , jBody['E2_XDETALH']              , Nil})
+				EndIf
+
+				If !Empty(jBody['E2_CCUSTO'])
+					aAdd(aAuto, {"E2_CCUSTO"  , jBody['E2_CCUSTO']               , Nil})
+				EndIf
+
+				If !Empty(jBody['E2_CONTAD'])
+					aAdd(aAuto, {"E2_CONTAD"  , jBody['E2_CONTAD']               , Nil})
+				EndIf
+
+				lMsErroAuto := .F.
+
+				Begin Transaction
+					MSExecAuto({|x,y| FINA050(x,y)}, aAuto, 3) // 3 = Inclusão
+
+					If lMsErroAuto
+						aErroExec := GetAutoGRLog()
+						cErro := ''
+
+						// Monta mensagem de erro limpa
+						For i := 1 To Len(aErroExec)
+							cErro += AllTrim(aErroExec[i]) + " "
+						Next i
+
+						cErro := AllTrim(cErro)
+
+						// Usa JsonObject para garantir escapamento correto
+						oJsonResp := JsonObject():New()
+						oJsonResp["success"] := .F.
+						oJsonResp["message"] := cErro
+
+						oRest:SetResponse(oJsonResp:toJson())
+						oRest:setStatusCode(400)
+						DisarmTransaction()
+					Else
+						fAtuaNCND(jBody['E2_NUM'], jBody['APROV'])
+						oJsonResp := JsonObject():New()
+						oJsonResp["success"] := .T.
+						oJsonResp["message"] := "Título incluído com sucesso."
+						oJsonResp["titulo"] := jBody['E2_PREFIXO'] + "-" + jBody['E2_NUM']
+
+						oRest:SetResponse(oJsonResp:toJson())
+						oRest:setStatusCode(201)
+					EndIf
+				End Transaction
+			EndIf
+		Else
+
+			fAtuaNCND((jBody['E2_NUM']), jBody['APROV'])
+			oJsonResp := JsonObject():New()
+			oJsonResp["success"] := .F.
+			oJsonResp["message"] := "Requisição de inclusão de título negada."
+
+			oRest:SetResponse(oJsonResp:toJson())
+			oRest:setStatusCode(403)
+		EndIf
+		// Validação dos campos
+		aErros := fValidCamp(jBody)
+
+
+	Else
+		oJsonResp := JsonObject():New()
+		oJsonResp["success"] := .F.
+		oJsonResp["message"] := "Corpo da requisição inválido ou ausente."
+
+		oRest:SetResponse(oJsonResp:toJson())
+		oRest:setStatusCode(400)
+	EndIf
+
+Return .T.
+
+
+	@Post(endpoint="PWS75701/TITULO/MOV", description="Endpoint que gera movimentação")
+User Function PWS75701_MOV()
+	Local oJsonResp   := Nil
+	Local jBody       := ''
+	Local oError      := Nil
+	Local aErrosMov   := {}
+	Local cAutoAmb    := 'FIN'
+	Local cFilialTit  := ''
+	Local cEmpTit     := ''
+	Local aMovBanc    := {}
+	Local cErro       := ''
+	Local aErroExec   := {}
+	Local nI          := 0
+	Local aBanco		 	:= {}
+
+	Private lMsErroAuto    := .F.
+	Private lMsHelpAuto    := .T.
+	Private lAutoErrNoFile := .T.
+
+	// ========================================
+	//  PARSE DO JSON
+	// ========================================
+	jBody := JsonObject():new()
+	jBody:fromJson(oRest:GetBodyRequest())
+
+	// ? CORREÇÃO: Condição invertida
+	If jBody <> Nil
+		// ========================================
+		//  VALIDAÇÕES CUSTOMIZADAS
+		// ========================================
+		If jBody["APROV"] == 'A'
+			aErrosMov := fValidSE5(jBody)
+
+			If Len(aErrosMov) > 0
+				// Monta mensagem de erro usando JsonObject
+				oJsonResp := JsonObject():New()
+				oJsonResp["errors"] := {}
+
+				For nI := 1 To Len(aErrosMov)
+					oError := JsonObject():New()
+					oError["field"]   := aErrosMov[nI][1]
+					oError["message"] := aErrosMov[nI][2]
+					aAdd(oJsonResp["errors"], oError)
+				Next nI
+
+				oRest:setStatusCode(422)
+				oRest:SetResponse(oJsonResp:toJson())
+				Return .T.
+			Else
+
+
+				// ========================================
+				//  PREPARAÇÃO DO AMBIENTE
+				// ========================================
+				cFilialTit := jBody['E5_FILIAL']
+				cEmpTit    := jBody['E5_EMPRESA']
+
+				If Select("SX2") <= 0
+					RPCSetEnv(cEmpTit, cFilialTit, cAutoAmb)
+				EndIf
+
+
+				aBanco := fBuscaBanco(jBody['E5_CLIFOR'])
+
+				If(Len(aBanco) < 3 .Or. Empty(aBanco[1]))
+					// Usa JsonObject para garantir escapamento correto
+					oJsonResp := JsonObject():New()
+					oJsonResp["success"] := .F.
+					oJsonResp["message"] := "Banco não encontrado para a conta informada."
+
+					oRest:SetResponse(oJsonResp:toJson())
+					oRest:setStatusCode(400)
+				EndIf
+
+				// ========================================
+				//  MONTAGEM DO ARRAY
+				// ========================================
+
+				aMovBanc := {;
+					{"E5_FILIAL"  , jBody['E5_FILIAL']   		, Nil},;
+					{"E5_DATA"    , CToD(jBody['E5_DATA']) 	, Nil},;
+					{"E5_TIPO"    , jBody['E5_TIPO']			 	, Nil},;
+					{"E5_MOEDA"   , jBody['E5_MOEDA']    		, Nil},;
+					{"E5_VALOR"   , jBody['E5_VALOR']    		, Nil},;
+					{"E5_NATUREZ" , jBody['E5_NATUREZ']  		, Nil},;
+					{"E5_BANCO"   , aBanco[1]    				 		, Nil},;
+					{"E5_AGENCIA" , jBody['E5_CLIFOR']  		, Nil},;
+					{"E5_CONTA"   , jBody['E5_CLIFOR']    	, Nil},;
+					{"E5_ORIGEM"  , "FLUIG"              		, Nil},;
+					{"E5_CCUSTO"  , jBody['E5_CCUSTO']   		, Nil},;
+					{"E5_HISTOR"  , jBody['E5_HISTOR']   		, Nil},;
+					{"E5_DOCUMEN" ,	jBody['NR_SOLICIT']   	, Nil},;
+					{"E5_CLVLDB" 	, jBody['E5_CLVLDB']    	, Nil},;
+					{"E5_ITEMD"   , jBody['E5_ITEMD']       , Nil},;
+					{"E5_TIPOLAN" , jBody['E5_TIPOLAN']    	, Nil}}
+
+
+				//{"E5_ITEMD"   , jBody['E5_ITEMD']    , Nil},;
+					// ========================================
+				//  EXECUÇÃO DO EXECAUTO
+				// ========================================
+				lMsErroAuto := .F.
+
+				Begin Transaction
+
+					If (jBody['E5_TIPOLAN'] == 'D')
+						MSExecAuto({|x,y,z| FinA100(x,y,z)}, 0, aMovBanc, 3) //3	Movimentação Bancária a Pagar (saída) - D
+					Else
+						MSExecAuto({|x,y,z| FinA100(x,y,z)}, 0, aMovBanc, 4) // 4	Movimentação Bancária a Receber (entrada) - R
+					EndIf
+
+
+					If lMsErroAuto
+						aErroExec := GetAutoGRLog()
+						cErro := ''
+
+						// Monta mensagem de erro limpa
+						For nI := 1 To Len(aErroExec)
+							cErro += AllTrim(aErroExec[nI]) + " "
+						Next nI
+
+						cErro := AllTrim(cErro)
+
+						// Usa JsonObject para garantir escapamento correto
+						oJsonResp := JsonObject():New()
+						oJsonResp["success"] := .F.
+						oJsonResp["message"] := cErro
+
+						oRest:SetResponse(oJsonResp:toJson())
+						oRest:setStatusCode(400)
+						DisarmTransaction()
+					Else
+
+						fAtuaNCND(Right(jBody['NR_SOLICIT'],9), jBody['APROV'])
+						oJsonResp := JsonObject():New()
+						oJsonResp["success"] := .T.
+						oJsonResp["message"] := "Movimentação bancária gerada com sucesso."
+
+						oRest:SetResponse(oJsonResp:toJson())
+						oRest:setStatusCode(201)
+					EndIf
+				End Transaction
+			EndIf
+		Else
+
+			fAtuaNCND(Right(jBody['NR_SOLICIT'],9), jBody['APROV'])
+			oJsonResp := JsonObject():New()
+			oJsonResp["success"] := .F.
+			oJsonResp["message"] := "Requisição de movimentação bancária negada."
+			oRest:SetResponse(oJsonResp:toJson())
+			oRest:setStatusCode(403)
+		EndIf
+
+	Else
+		// ========================================
+		//  ERRO NO PARSE DO JSON
+		// ========================================
+
+		oJsonResp := JsonObject():New()
+		oJsonResp["success"] := .F.
+		oJsonResp["message"] := "JSON inválido ou não informado."
+		oRest:SetResponse(oJsonResp:toJson())
+		oRest:setStatusCode(400)
+	EndIf
+
+Return .T.
+
+
+
+Static Function fValidSE5(jBody)
+	Local aErro := {}
+	//aAdd(aErros, {'E2_EMISSAO', 'Data de emissão inválida. Use o formato DD/MM/AAAA'})
+	If Empty(jBody['E5_NATUREZ'])
+		aAdd(aErro, {'E5_NATUREZ', 'Campo obrigatório não informado'})
+	EndIf
+
+	If Empty(jBody['E5_DATA'])
+		aAdd(aErro, {'E5_DATA', 'Campo obrigatório não informado'})
+	EndIf
+
+	If Empty(jBody['E5_MOEDA'])
+		aAdd(aErro, {'E5_MOEDA', 'Campo obrigatório não informado'})
+	EndIf
+
+	If Empty(jBody['E5_VALOR'])
+		aAdd(aErro, {'E5_VALOR', 'Campo obrigatório não informado'})
+	EndIf
+
+	If Empty(jBody['E5_CCUSTO'])
+		aAdd(aErro, {'E5_CCUSTO', 'Campo obrigatório não informado'})
+	EndIf
+
+Return aErro
+
+
+Static Function fBuscaBanco(cCodConta)
+	Local cQueryA6 		:= ''
+	Local cCodBanco 	:= ''
+	Local cCodAgencia := ''
+	Local cNumConta 	:= ''
+
+	cQueryA6 += "SELECT A6_COD, A6_AGENCIA, A6_NUMCON FROM " + RetSQLName("SA6") + " "
+	cQueryA6 += " WHERE A6_FILIAL = '" + FWxFilial("SA6") + "' "
+	cQueryA6 += " AND A6_AGENCIA = '" + cCodConta + "' "
+	cQueryA6 += " AND A6_NUMCON = '" + cCodConta + "' "
+	cQueryA6 += " AND D_E_L_E_T_ <> '*' "
+
+	TCQuery cQueryA6 New Alias "QRYA6"
+
+
+	If !QRYA6->(EoF())
+		cCodBanco 	:= QRYA6->A6_COD
+		cCodAgencia := QRYA6->A6_AGENCIA
+		cNumConta 	:= QRYA6->A6_NUMCON
+	EndIf
+
+	QRYA6->(DbCloseArea())
+
+Return {cCodBanco, cCodAgencia, cNumConta}
+
+
+
+Static Function fValidCamp(jBody)
+	Local aErros := {}
+	Local dEmissao, dVencto, dVencReal
+	Local nValor := 0
+	Local nVlCruz := 0
+
+	// ========================================
+	// 1. VALIDAÇÃO DE CAMPOS OBRIGATÓRIOS
+	// ========================================
+	If !jBody:HasProperty('E2_EMPRESA') .Or. Empty(jBody['E2_EMPRESA'])
+		aAdd(aErros, {'E2_EMPRESA', 'Campo obrigatório não informado'})
+	EndIf
+
+	If !jBody:HasProperty('E2_FILIAL') .Or. Empty(jBody['E2_FILIAL'])
+		aAdd(aErros, {'E2_FILIAL', 'Campo obrigatório não informado'})
+	EndIf
+
+	If !jBody:HasProperty('E2_NUM') .Or. Empty(jBody['E2_NUM'])
+		aAdd(aErros, {'E2_NUM', 'Número do título não informado'})
+	EndIf
+
+	If !jBody:HasProperty('E2_PREFIXO') .Or. Empty(jBody['E2_PREFIXO'])
+		aAdd(aErros, {'E2_PREFIXO', 'Prefixo não informado'})
+	EndIf
+
+	// E2_PARCELA é opcional (pode ser vazio)
+	If !jBody:HasProperty('E2_PARCELA')
+		jBody['E2_PARCELA'] := ''
+	EndIf
+
+	If !jBody:HasProperty('E2_TIPO') .Or. Empty(jBody['E2_TIPO'])
+		aAdd(aErros, {'E2_TIPO', 'Tipo do título não informado'})
+	EndIf
+
+	If !jBody:HasProperty('E2_NATUREZ') .Or. Empty(jBody['E2_NATUREZ'])
+		aAdd(aErros, {'E2_NATUREZ', 'Natureza não informada'})
+	EndIf
+
+	If !jBody:HasProperty('E2_FORNECE') .Or. Empty(jBody['E2_FORNECE'])
+		aAdd(aErros, {'E2_FORNECE', 'Fornecedor não informado'})
+	EndIf
+
+	If !jBody:HasProperty('E2_LOJA') .Or. Empty(jBody['E2_LOJA'])
+		aAdd(aErros, {'E2_LOJA', 'Loja não informada'})
+	EndIf
+
+	If !jBody:HasProperty('E2_HIST') .Or. Empty(jBody['E2_HIST'])
+		aAdd(aErros, {'E2_HIST', 'Histórico não informado'})
+	EndIf
+
+	If !jBody:HasProperty('E2_MOEDA') .Or. Empty(jBody['E2_MOEDA'])
+		aAdd(aErros, {'E2_MOEDA', 'Moeda não informada'})
+	EndIf
+
+	// E2_CONTAD é opcional - apenas validar se informado
+	// E2_CCUSTO é opcional - apenas validar se informado
+	// E2_XDETALH é opcional - apenas validar se informado
+
+	// ========================================
+	// 2. VALIDAÇÃO DE DATAS
+	// ========================================
+	dEmissao := CToD('')
+	dVencto := CToD('')
+	dVencReal := CToD('')
+
+	If !jBody:HasProperty('E2_EMISSAO') .Or. Empty(jBody['E2_EMISSAO'])
+		aAdd(aErros, {'E2_EMISSAO', 'Data de emissão não informada'})
+	Else
+		dEmissao := CToD(jBody['E2_EMISSAO'])
+		If Empty(dEmissao)
+			aAdd(aErros, {'E2_EMISSAO', 'Data de emissão inválida. Use o formato DD/MM/AAAA'})
+		EndIf
+	EndIf
+
+	If !jBody:HasProperty('E2_VENCTO') .Or. Empty(jBody['E2_VENCTO'])
+		aAdd(aErros, {'E2_VENCTO', 'Data de vencimento não informada'})
+	Else
+		dVencto := CToD(jBody['E2_VENCTO'])
+		If Empty(dVencto)
+			aAdd(aErros, {'E2_VENCTO', 'Data de vencimento inválida. Use o formato DD/MM/AAAA'})
+		EndIf
+	EndIf
+
+	If !jBody:HasProperty('E2_VENCREA') .Or. Empty(jBody['E2_VENCREA'])
+		aAdd(aErros, {'E2_VENCREA', 'Data de vencimento real não informada'})
+	Else
+		dVencReal := CToD(jBody['E2_VENCREA'])
+		If Empty(dVencReal)
+			aAdd(aErros, {'E2_VENCREA', 'Data de vencimento real inválida. Use o formato DD/MM/AAAA'})
+		EndIf
+	EndIf
+
+	// Validar lógica de datas (somente se ambas forem válidas)
+	If !Empty(dVencto) .And. !Empty(dEmissao)
+		If dVencto < dEmissao
+			aAdd(aErros, {'E2_VENCTO', 'Data de vencimento não pode ser anterior à data de emissão'})
+		EndIf
+	EndIf
+
+	If !Empty(dVencReal) .And. !Empty(dEmissao)
+		If dVencReal < dEmissao
+			aAdd(aErros, {'E2_VENCREA', 'Data de vencimento real não pode ser anterior à data de emissão'})
+		EndIf
+	EndIf
+
+	// ========================================
+	// 3. VALIDAÇÃO DE VALORES NUMÉRICOS
+	// ========================================
+	If !jBody:HasProperty('E2_VALOR') .Or. Empty(jBody['E2_VALOR'])
+		aAdd(aErros, {'E2_VALOR', 'Valor não informado'})
+	Else
+		nValor := Val(StrTran(StrTran(cValToChar(jBody['E2_VALOR']), '.', ''), ',', '.'))
+		If nValor <= 0
+			aAdd(aErros, {'E2_VALOR', 'Valor deve ser maior que zero'})
+		EndIf
+	EndIf
+
+	If !jBody:HasProperty('E2_VLCRUZ') .Or. Empty(jBody['E2_VLCRUZ'])
+		aAdd(aErros, {'E2_VLCRUZ', 'Valor em moeda forte não informado'})
+	Else
+		nVlCruz := Val(StrTran(StrTran(cValToChar(jBody['E2_VLCRUZ']), '.', ''), ',', '.'))
+		If nVlCruz <= 0
+			aAdd(aErros, {'E2_VLCRUZ', 'Valor em moeda forte deve ser maior que zero'})
+		EndIf
+	EndIf
+
+	// Validar se E2_VALOR e E2_VLCRUZ são iguais quando moeda = 1
+	If jBody:HasProperty('E2_MOEDA') .And. jBody['E2_MOEDA'] == '1'
+		If cValToChar(jBody['E2_VALOR']) != cValToChar(jBody['E2_VLCRUZ'])
+			aAdd(aErros, {'E2_VLCRUZ', 'Para moeda 1 (Real), E2_VALOR e E2_VLCRUZ devem ser iguais'})
+		EndIf
+	EndIf
+
+	// ========================================
+	// 4. VALIDAÇÕES ADICIONAIS DE FORMATO
+	// ========================================
+
+	// Validar tamanho do fornecedor (se informado)
+	If jBody:HasProperty('E2_FORNECE') .And. !Empty(jBody['E2_FORNECE'])
+		If Len(AllTrim(jBody['E2_FORNECE'])) > 9
+			aAdd(aErros, {'E2_FORNECE', 'Código do fornecedor excede o tamanho máximo (9 caracteres)'})
+		EndIf
+	EndIf
+
+	// Validar tamanho da loja (se informado)
+	If jBody:HasProperty('E2_LOJA') .And. !Empty(jBody['E2_LOJA'])
+		If Len(AllTrim(jBody['E2_LOJA'])) > 4
+			aAdd(aErros, {'E2_LOJA', 'Código da loja excede o tamanho máximo (4 caracteres)'})
+		EndIf
+	EndIf
+
+	// Validar tipo de título
+	If jBody:HasProperty('E2_TIPO') .And. !Empty(jBody['E2_TIPO'])
+		If Len(AllTrim(jBody['E2_TIPO'])) > 3
+			aAdd(aErros, {'E2_TIPO', 'Tipo do título excede o tamanho máximo (3 caracteres)'})
+		EndIf
+	EndIf
+
+	// Validar moeda (deve ser numérico de 1 a 5)
+	If jBody:HasProperty('E2_MOEDA') .And. !Empty(jBody['E2_MOEDA'])
+		If Val(jBody['E2_MOEDA']) < 1 .Or. Val(jBody['E2_MOEDA']) > 5
+			aAdd(aErros, {'E2_MOEDA', 'Moeda inválida. Deve ser entre 1 e 5'})
+		EndIf
+	EndIf
+
+	// ========================================
+	// 5. VALIDAÇÃO DE EXISTÊNCIA NAS TABELAS
+	// ========================================
+
+	// Validar se fornecedor existe
+	If jBody:HasProperty('E2_FORNECE') .And. jBody:HasProperty('E2_LOJA')
+		If !Empty(jBody['E2_FORNECE']) .And. !Empty(jBody['E2_LOJA'])
+			DbSelectArea("SA2")
+			SA2->(DbSetOrder(1)) // A2_FILIAL+A2_COD+A2_LOJA
+
+			If !SA2->(DbSeek(xFilial('SA2') + PadR(jBody['E2_FORNECE'], TamSX3("A2_COD")[1]) + PadR(jBody['E2_LOJA'], TamSX3("A2_LOJA")[1])))
+				aAdd(aErros, {'E2_FORNECE', 'Fornecedor/Loja não cadastrado no sistema'})
+			EndIf
+		EndIf
+	EndIf
+
+	// Validar se natureza existe
+	If jBody:HasProperty('E2_NATUREZ') .And. !Empty(jBody['E2_NATUREZ'])
+		DbSelectArea("SED")
+		SED->(DbSetOrder(1)) // ED_FILIAL+ED_CODIGO
+
+		If !SED->(DbSeek(xFilial('SED') + PadR(jBody['E2_NATUREZ'], TamSX3("ED_CODIGO")[1])))
+			aAdd(aErros, {'E2_NATUREZ', 'Natureza não cadastrada no sistema'})
+		EndIf
+	EndIf
+
+	// Validar se centro de custo existe (se informado)
+	If jBody:HasProperty('E2_CCUSTO') .And. !Empty(jBody['E2_CCUSTO'])
+		DbSelectArea("CTT")
+		CTT->(DbSetOrder(1)) // CTT_FILIAL+CTT_CUSTO
+
+		If !CTT->(DbSeek(xFilial('CTT') + PadR(jBody['E2_CCUSTO'], TamSX3("CTT_CUSTO")[1])))
+			aAdd(aErros, {'E2_CCUSTO', 'Centro de custo não cadastrado no sistema'})
+		EndIf
+	EndIf
+
+	// Validar se conta contábil existe (se informado)
+	If jBody:HasProperty('E2_CONTAD') .And. !Empty(jBody['E2_CONTAD'])
+		DbSelectArea("CT1")
+		CT1->(DbSetOrder(1)) // CT1_FILIAL+CT1_CONTA
+
+		If !CT1->(DbSeek(xFilial('CT1') + PadR(jBody['E2_CONTAD'], TamSX3("CT1_CONTA")[1])))
+			aAdd(aErros, {'E2_CONTAD', 'Conta contábil não cadastrada no sistema'})
+		EndIf
+	EndIf
+
+Return aErros
+
+Static Function fAtuaNCND(nNrSolicit, cAprov)
+
+	DbSelectArea("Z22")
+	If Z22->(DbSeek(FWxFilial("Z22") + nNrSolicit))
+		If RecLock('Z22', .F.)
+			Z22->Z22_XSTATU := cAprov
+			Z22->(MsUnlock())
+		EndIf
+	EndIf
+
+	Z22->(DbCloseArea())
+Return .T.
